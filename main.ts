@@ -298,6 +298,216 @@ function processTrailingIALOnElement(element: HTMLElement, settings: IALSettings
   }
 }
 
+function parseLeadingIAL(text: string, settings: IALSettings): {
+  parsed: ParsedIAL;
+  matchText: string;
+  rest: string;
+} | null {
+  const match = /^\s*\{([^{}\n]+)\}/.exec(text);
+  if (!match) {
+    return null;
+  }
+
+  const parsed = parseIAL(match[1].trim(), settings);
+  if (!hasRenderableIAL(parsed)) {
+    return null;
+  }
+
+  const matchText = match[0];
+  const rest = text.slice(matchText.length);
+  return { parsed, matchText, rest };
+}
+
+function processInlineIAL(root: HTMLElement, settings: IALSettings): void {
+  const inlineTargets = root.querySelectorAll("a, img, span");
+  inlineTargets.forEach((targetNode) => {
+    if (!targetNode.instanceOf(HTMLElement)) {
+      return;
+    }
+
+    const target = targetNode;
+    if (target.closest("pre, code")) {
+      return;
+    }
+
+    const next = target.nextSibling;
+    if (!next || next.nodeType !== Node.TEXT_NODE) {
+      return;
+    }
+
+    const textNode = next as Text;
+    const value = textNode.nodeValue ?? "";
+    if (!value) {
+      return;
+    }
+
+    const parsedLeading = parseLeadingIAL(value, settings);
+    if (!parsedLeading) {
+      return;
+    }
+
+    applyIALToElement(target, parsedLeading.parsed);
+    textNode.nodeValue = parsedLeading.rest;
+
+    if ((textNode.nodeValue ?? "").length === 0) {
+      textNode.remove();
+    }
+  });
+}
+
+function getParagraphTextOnly(paragraph: HTMLElement): string | null {
+  const hasElementChildren = Array.from(paragraph.childNodes).some((node) => node.nodeType === Node.ELEMENT_NODE);
+  if (hasElementChildren) {
+    return null;
+  }
+
+  return paragraph.textContent?.trim() ?? "";
+}
+
+function processTableCaptions(root: HTMLElement, settings: IALSettings): void {
+  const tables = root.querySelectorAll("table");
+  tables.forEach((tableNode) => {
+    if (!tableNode.instanceOf(HTMLElement)) {
+      return;
+    }
+
+    const table = tableNode;
+    if (table.querySelector(":scope > caption")) {
+      return;
+    }
+
+    const candidates = [table.previousElementSibling, table.nextElementSibling];
+    let captionParagraph: HTMLElement | null = null;
+    let captionBody = "";
+
+    for (const candidate of candidates) {
+      if (!candidate || !candidate.instanceOf(HTMLParagraphElement)) {
+        continue;
+      }
+
+      const paragraphText = getParagraphTextOnly(candidate);
+      if (paragraphText === null) {
+        continue;
+      }
+
+      const captionMatch = /^Table:\s*(.+)$/i.exec(paragraphText);
+      if (!captionMatch) {
+        continue;
+      }
+
+      captionParagraph = candidate;
+      captionBody = captionMatch[1].trim();
+      break;
+    }
+
+    if (!captionParagraph || captionBody.length === 0) {
+      return;
+    }
+
+    let captionParsed: ParsedIAL | null = null;
+    const trailingIAL = /\s*\{([^{}\n]+)\}\s*$/.exec(captionBody);
+    if (trailingIAL) {
+      const parsed = parseIAL(trailingIAL[1].trim(), settings);
+      if (hasRenderableIAL(parsed)) {
+        captionParsed = parsed;
+      }
+      captionBody = captionBody.slice(0, trailingIAL.index).trimEnd();
+    }
+
+    const captionEl = root.doc.createElement("caption");
+    captionEl.textContent = captionBody;
+    if (captionParsed) {
+      applyIALToElement(captionEl, captionParsed);
+    }
+
+    table.prepend(captionEl);
+    captionParagraph.remove();
+  });
+}
+
+function normalizeFencedDivIAL(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    return trimmed.slice(1, -1).trim();
+  }
+
+  return trimmed;
+}
+
+function processFencedDivsInContainer(container: HTMLElement, settings: IALSettings): void {
+  let current = container.firstElementChild;
+
+  while (current) {
+    const nextFromCurrent = current.nextElementSibling;
+    if (!current.instanceOf(HTMLParagraphElement)) {
+      current = nextFromCurrent;
+      continue;
+    }
+
+    const openerText = getParagraphTextOnly(current);
+    if (!openerText) {
+      current = nextFromCurrent;
+      continue;
+    }
+
+    const openerMatch = /^:::\s*(.*)$/.exec(openerText);
+    if (!openerMatch) {
+      current = nextFromCurrent;
+      continue;
+    }
+
+    const openerTail = openerMatch[1].trim();
+    if (!openerTail || openerTail === ":::") {
+      current = nextFromCurrent;
+      continue;
+    }
+
+    let end: Element | null = current.nextElementSibling;
+    while (end) {
+      if (end.instanceOf(HTMLParagraphElement)) {
+        const endText = getParagraphTextOnly(end) ?? "";
+        if (/^:::\s*$/.test(endText)) {
+          break;
+        }
+      }
+      end = end.nextElementSibling;
+    }
+
+    if (!end) {
+      current = nextFromCurrent;
+      continue;
+    }
+
+    const fencedDiv = container.doc.createElement("div");
+    const ialContent = normalizeFencedDivIAL(openerTail);
+    if (ialContent.length > 0) {
+      const parsed = parseIAL(ialContent, settings);
+      if (hasRenderableIAL(parsed)) {
+        applyIALToElement(fencedDiv, parsed);
+      }
+    }
+
+    container.insertBefore(fencedDiv, current);
+
+    let mover = current.nextSibling;
+    while (mover && mover !== end) {
+      const nextMover = mover.nextSibling;
+      fencedDiv.appendChild(mover);
+      mover = nextMover;
+    }
+
+    current.remove();
+    end.remove();
+
+    processFencedDivsInContainer(fencedDiv, settings);
+    current = fencedDiv.nextElementSibling;
+  }
+}
+
+function processFencedDivs(root: HTMLElement, settings: IALSettings): void {
+  processFencedDivsInContainer(root, settings);
+}
+
 function processStandaloneIALParagraph(root: HTMLElement, settings: IALSettings): void {
   const paragraphs = root.querySelectorAll("p");
   paragraphs.forEach((paragraph) => {
@@ -337,7 +547,10 @@ function processStandaloneIALParagraph(root: HTMLElement, settings: IALSettings)
 }
 
 function applyPandocIALToRenderedDOM(root: HTMLElement, settings: IALSettings): void {
-  const selectors = "h1, h2, h3, h4, h5, h6, p, li, blockquote";
+  processFencedDivs(root, settings);
+  processTableCaptions(root, settings);
+
+  const selectors = "h1, h2, h3, h4, h5, h6, p, li, blockquote, ul, ol, table, caption";
   root.querySelectorAll(selectors).forEach((node) => {
     if (node.instanceOf(HTMLElement)) {
       processTrailingIALOnElement(node, settings);
@@ -345,6 +558,7 @@ function applyPandocIALToRenderedDOM(root: HTMLElement, settings: IALSettings): 
   });
 
   processStandaloneIALParagraph(root, settings);
+  processInlineIAL(root, settings);
 }
 
 function getRenderableId(parsed: ParsedIAL): string | null {
@@ -408,41 +622,38 @@ function buildLivePreviewIALDecorations(view: EditorView, settings: IALSettings)
     let pos = range.from;
     while (pos <= range.to) {
       const line = view.state.doc.lineAt(pos);
-      const isHeading = /^(#{1,6})[ \t]+.+$/.test(line.text);
-      if (isHeading) {
-        const match = /\s*\{([^{}\n]+)\}\s*$/.exec(line.text);
-        if (match && match.index >= 0) {
-          const parsed = parseIAL(match[1].trim(), settings);
-          if (hasRenderableIAL(parsed)) {
-            const resolvedId = getRenderableId(parsed);
-            const resolvedClasses = getRenderableClasses(parsed);
-            const lineAttributes: Record<string, string> = {
-              "data-md-ial-id": "true",
-              ...getRenderableAttributes(parsed)
-            };
+      const match = /\s*\{([^{}\n]+)\}\s*$/.exec(line.text);
+      if (match && match.index >= 0) {
+        const parsed = parseIAL(match[1].trim(), settings);
+        if (hasRenderableIAL(parsed)) {
+          const resolvedId = getRenderableId(parsed);
+          const resolvedClasses = getRenderableClasses(parsed);
+          const lineAttributes: Record<string, string> = {
+            "data-md-ial-id": "true",
+            ...getRenderableAttributes(parsed)
+          };
 
-            if (resolvedId) {
-              lineAttributes.id = resolvedId;
-            }
+          if (resolvedId) {
+            lineAttributes.id = resolvedId;
+          }
 
-            const lineDecorationSpec: {
-              attributes: Record<string, string>;
-              class?: string;
-            } = {
-              attributes: lineAttributes
-            };
+          const lineDecorationSpec: {
+            attributes: Record<string, string>;
+            class?: string;
+          } = {
+            attributes: lineAttributes
+          };
 
-            if (resolvedClasses.length > 0) {
-              lineDecorationSpec.class = resolvedClasses.join(" ");
-            }
+          if (resolvedClasses.length > 0) {
+            lineDecorationSpec.class = resolvedClasses.join(" ");
+          }
 
-            builder.add(line.from, line.from, Decoration.line(lineDecorationSpec));
+          builder.add(line.from, line.from, Decoration.line(lineDecorationSpec));
 
-            // Keep IAL visible while the cursor/selection is on this line so it remains editable.
-            if (!isLineInSelection(view, line.from, line.to)) {
-              const hideFrom = line.from + match.index;
-              builder.add(hideFrom, line.to, Decoration.replace({}));
-            }
+          // Keep IAL visible while the cursor/selection is on this line so it remains editable.
+          if (!isLineInSelection(view, line.from, line.to)) {
+            const hideFrom = line.from + match.index;
+            builder.add(hideFrom, line.to, Decoration.replace({}));
           }
         }
       }
