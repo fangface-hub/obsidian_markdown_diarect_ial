@@ -50,6 +50,16 @@ var DEFAULT_SETTINGS = {
   allowClass: true,
   allowKeyValue: true
 };
+var SETTING_OPTIONS = [
+  { key: "enableOnSave", name: "Enable filter on save", desc: "Apply IAL item filters automatically when Markdown files are saved." },
+  { key: "allowId", name: "Allow id (#id)", desc: "Keep Pandoc IAL id tokens." },
+  { key: "allowClass", name: "Allow class (.class)", desc: "Keep Pandoc IAL class tokens." },
+  { key: "allowKeyValue", name: "Allow key=value", desc: "Keep Pandoc IAL key/value tokens." }
+];
+function isNodeType(node, type, name) {
+  const win = node.ownerDocument?.defaultView;
+  return node instanceof type || win !== null && win !== void 0 && node instanceof win[name];
+}
 function splitIALTokens(content) {
   const tokens = [];
   let current = "";
@@ -284,7 +294,7 @@ function parseLeadingIAL(text, settings) {
 function processInlineIAL(root, settings) {
   const inlineTargets = root.querySelectorAll("a, img, span");
   inlineTargets.forEach((targetNode) => {
-    if (!targetNode.instanceOf(HTMLElement)) {
+    if (!isNodeType(targetNode, HTMLElement, "HTMLElement")) {
       return;
     }
     const target = targetNode;
@@ -321,7 +331,7 @@ function getParagraphTextOnly(paragraph) {
 function processTableCaptions(root, settings) {
   const tables = root.querySelectorAll("table");
   tables.forEach((tableNode) => {
-    if (!tableNode.instanceOf(HTMLElement)) {
+    if (!isNodeType(tableNode, HTMLElement, "HTMLElement")) {
       return;
     }
     const table = tableNode;
@@ -332,7 +342,7 @@ function processTableCaptions(root, settings) {
     let captionParagraph = null;
     let captionBody = "";
     for (const candidate of candidates) {
-      if (!candidate || !candidate.instanceOf(HTMLParagraphElement)) {
+      if (!candidate || !isNodeType(candidate, HTMLParagraphElement, "HTMLParagraphElement")) {
         continue;
       }
       const paragraphText = getParagraphTextOnly(candidate);
@@ -359,8 +369,7 @@ function processTableCaptions(root, settings) {
       }
       captionBody = captionBody.slice(0, trailingIAL.index).trimEnd();
     }
-    const captionEl = root.doc.createElement("caption");
-    captionEl.textContent = captionBody;
+    const captionEl = table.createEl("caption", { text: captionBody });
     if (captionParsed) {
       applyIALToElement(captionEl, captionParsed);
     }
@@ -379,7 +388,7 @@ function processFencedDivsInContainer(container, settings) {
   let current = container.firstElementChild;
   while (current) {
     const nextFromCurrent = current.nextElementSibling;
-    if (!current.instanceOf(HTMLParagraphElement)) {
+    if (!isNodeType(current, HTMLParagraphElement, "HTMLParagraphElement")) {
       current = nextFromCurrent;
       continue;
     }
@@ -400,7 +409,7 @@ function processFencedDivsInContainer(container, settings) {
     }
     let end = current.nextElementSibling;
     while (end) {
-      if (end.instanceOf(HTMLParagraphElement)) {
+      if (isNodeType(end, HTMLParagraphElement, "HTMLParagraphElement")) {
         const endText = getParagraphTextOnly(end) ?? "";
         if (/^:::\s*$/.test(endText)) {
           break;
@@ -412,7 +421,7 @@ function processFencedDivsInContainer(container, settings) {
       current = nextFromCurrent;
       continue;
     }
-    const fencedDiv = container.doc.createElement("div");
+    const fencedDiv = container.createEl("div");
     const ialContent = normalizeFencedDivIAL(openerTail);
     if (ialContent.length > 0) {
       const parsed = parseIAL(ialContent, settings);
@@ -456,7 +465,7 @@ function processStandaloneIALParagraph(root, settings) {
     if (target.tagName.toLowerCase() === "br") {
       target = target.previousElementSibling;
     }
-    if (!target || !target.instanceOf(HTMLElement)) {
+    if (!target || !isNodeType(target, HTMLElement, "HTMLElement")) {
       return;
     }
     if (!isEligibleBlockTarget(target)) {
@@ -471,7 +480,7 @@ function applyPandocIALToRenderedDOM(root, settings) {
   processTableCaptions(root, settings);
   const selectors = "h1, h2, h3, h4, h5, h6, p, li, blockquote, ul, ol, table, caption";
   root.querySelectorAll(selectors).forEach((node) => {
-    if (node.instanceOf(HTMLElement)) {
+    if (isNodeType(node, HTMLElement, "HTMLElement")) {
       processTrailingIALOnElement(node, settings);
     }
   });
@@ -690,7 +699,7 @@ var MarkdownDialectIALPlugin = class extends import_obsidian.Plugin {
   attachHashLinkHandlersToElement(root) {
     const links = root.querySelectorAll("a[href^='#'], a.internal-link[data-href^='#']");
     links.forEach((link) => {
-      if (!link.instanceOf(HTMLAnchorElement)) {
+      if (!isNodeType(link, HTMLAnchorElement, "HTMLAnchorElement")) {
         return;
       }
       const anchor = link;
@@ -828,13 +837,13 @@ var MarkdownDialectIALPlugin = class extends import_obsidian.Plugin {
       if (!(node instanceof Node)) {
         continue;
       }
-      if (node.instanceOf(HTMLAnchorElement)) {
+      if (isNodeType(node, HTMLAnchorElement, "HTMLAnchorElement")) {
         const href = node.getAttribute("data-href") ?? node.getAttribute("href") ?? "";
         if (href.startsWith("#")) {
           return node;
         }
       }
-      if (!node.instanceOf(Element)) {
+      if (!isNodeType(node, Element, "Element")) {
         continue;
       }
       const closest = node.closest("a[href^='#'], a.internal-link[data-href^='#']");
@@ -843,7 +852,7 @@ var MarkdownDialectIALPlugin = class extends import_obsidian.Plugin {
       }
     }
     const target = event.target;
-    if (target instanceof Node && target.instanceOf(Element)) {
+    if (target instanceof Node && isNodeType(target, Element, "Element")) {
       return target.closest("a[href^='#'], a.internal-link[data-href^='#']");
     }
     return null;
@@ -854,33 +863,28 @@ var MarkdownDialectIALSettingTab = class extends import_obsidian.PluginSettingTa
     super(app, plugin);
     this.plugin = plugin;
   }
+  getSettingDefinitions() {
+    return [{
+      type: "group",
+      heading: "Pandoc IAL",
+      items: SETTING_OPTIONS.map(({ key, name, desc }) => ({
+        name,
+        description: desc,
+        control: { type: "toggle", key, defaultValue: DEFAULT_SETTINGS[key] }
+      }))
+    }];
+  }
   display() {
     const { containerEl } = this;
     containerEl.empty();
     new import_obsidian.Setting(containerEl).setName("Pandoc IAL").setHeading();
-    new import_obsidian.Setting(containerEl).setName("Enable filter on save").setDesc("Apply IAL item filters automatically when Markdown files are saved.").addToggle((toggle) => {
-      toggle.setValue(this.plugin.settings.enableOnSave).onChange(async (value) => {
-        this.plugin.settings.enableOnSave = value;
-        await this.plugin.saveSettings();
+    for (const { key, name, desc } of SETTING_OPTIONS) {
+      new import_obsidian.Setting(containerEl).setName(name).setDesc(desc).addToggle((toggle) => {
+        toggle.setValue(this.plugin.settings[key]).onChange(async (value) => {
+          this.plugin.settings[key] = value;
+          await this.plugin.saveSettings();
+        });
       });
-    });
-    new import_obsidian.Setting(containerEl).setName("Allow id (#id)").setDesc("Keep Pandoc IAL id tokens.").addToggle((toggle) => {
-      toggle.setValue(this.plugin.settings.allowId).onChange(async (value) => {
-        this.plugin.settings.allowId = value;
-        await this.plugin.saveSettings();
-      });
-    });
-    new import_obsidian.Setting(containerEl).setName("Allow class (.class)").setDesc("Keep Pandoc IAL class tokens.").addToggle((toggle) => {
-      toggle.setValue(this.plugin.settings.allowClass).onChange(async (value) => {
-        this.plugin.settings.allowClass = value;
-        await this.plugin.saveSettings();
-      });
-    });
-    new import_obsidian.Setting(containerEl).setName("Allow key=value").setDesc("Keep Pandoc IAL key/value tokens.").addToggle((toggle) => {
-      toggle.setValue(this.plugin.settings.allowKeyValue).onChange(async (value) => {
-        this.plugin.settings.allowKeyValue = value;
-        await this.plugin.saveSettings();
-      });
-    });
+    }
   }
 };
