@@ -1,6 +1,6 @@
 {
   "name": "markdown-dialect-ial",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Obsidian plugin development environment for Markdown Dialect IAL.",
   "main": "main.js",
   "scripts": {
@@ -8,9 +8,9 @@
     "dev": "node esbuild.config.mjs --watch",
     "test": "node --test tests/*.test.cjs",
     "lint": "npm run lint:code && npm run lint:release",
-    "lint:code": "eslint main.ts --max-warnings=0",
+    "lint:code": "eslint . --max-warnings=0",
     "lint:release": "node scripts/lint-release.mjs",
-    "lint:fix": "eslint main.ts --fix --max-warnings=0",
+    "lint:fix": "eslint . --fix --max-warnings=0",
     "version:patch": "node scripts/bump-patch-version.mjs",
     "version:minor": "node scripts/bump-minor-version.mjs",
     "version:major": "node scripts/bump-major-version.mjs"

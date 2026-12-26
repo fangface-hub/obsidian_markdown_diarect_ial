@@ -6,7 +6,6 @@ import {
     Notice,
     Plugin,
     PluginSettingTab,
-    Setting,
     SettingDefinitionItem,
     TFile,
     editorLivePreviewField
@@ -61,9 +60,12 @@ const SETTING_OPTIONS: Array<{ key: keyof IALSettings; name: string; desc: strin
   { key: "allowKeyValue", name: "Allow key=value", desc: "Keep Pandoc IAL key/value tokens." }
 ];
 
-function isNodeType<T extends Node>(node: Node, type: { new(): T }, name: "HTMLElement" | "HTMLParagraphElement" | "HTMLAnchorElement" | "Element"): node is T {
-  const win = node.ownerDocument?.defaultView;
-  return node instanceof type || (win !== null && win !== undefined && node instanceof win[name]);
+function isNodeType<K extends "HTMLElement" | "HTMLParagraphElement" | "HTMLAnchorElement" | "Element">(
+  node: Node,
+  name: K
+): node is InstanceType<(typeof globalThis)[K]> {
+  const win = node.constructorWin as Window & typeof globalThis;
+  return node instanceof win[name];
 }
 
 function splitIALTokens(content: string): string[] {
@@ -355,7 +357,7 @@ function parseLeadingIAL(text: string, settings: IALSettings): {
 function processInlineIAL(root: HTMLElement, settings: IALSettings): void {
   const inlineTargets = root.querySelectorAll("a, img, span");
   inlineTargets.forEach((targetNode) => {
-    if (!isNodeType(targetNode, HTMLElement, "HTMLElement")) {
+    if (!isNodeType(targetNode, "HTMLElement")) {
       return;
     }
 
@@ -401,7 +403,7 @@ function getParagraphTextOnly(paragraph: HTMLElement): string | null {
 function processTableCaptions(root: HTMLElement, settings: IALSettings): void {
   const tables = root.querySelectorAll("table");
   tables.forEach((tableNode) => {
-    if (!isNodeType(tableNode, HTMLElement, "HTMLElement")) {
+    if (!isNodeType(tableNode, "HTMLElement")) {
       return;
     }
 
@@ -415,7 +417,7 @@ function processTableCaptions(root: HTMLElement, settings: IALSettings): void {
     let captionBody = "";
 
     for (const candidate of candidates) {
-      if (!candidate || !isNodeType(candidate, HTMLParagraphElement, "HTMLParagraphElement")) {
+      if (!candidate || !isNodeType(candidate, "HTMLParagraphElement")) {
         continue;
       }
 
@@ -472,7 +474,7 @@ function processFencedDivsInContainer(container: HTMLElement, settings: IALSetti
 
   while (current) {
     const nextFromCurrent = current.nextElementSibling;
-    if (!isNodeType(current, HTMLParagraphElement, "HTMLParagraphElement")) {
+    if (!isNodeType(current, "HTMLParagraphElement")) {
       current = nextFromCurrent;
       continue;
     }
@@ -497,7 +499,7 @@ function processFencedDivsInContainer(container: HTMLElement, settings: IALSetti
 
     let end: Element | null = current.nextElementSibling;
     while (end) {
-      if (isNodeType(end, HTMLParagraphElement, "HTMLParagraphElement")) {
+      if (isNodeType(end, "HTMLParagraphElement")) {
         const endText = getParagraphTextOnly(end) ?? "";
         if (/^:::\s*$/.test(endText)) {
           break;
@@ -511,7 +513,7 @@ function processFencedDivsInContainer(container: HTMLElement, settings: IALSetti
       continue;
     }
 
-    const fencedDiv = container.createEl("div");
+    const fencedDiv = container.createDiv();
     const ialContent = normalizeFencedDivIAL(openerTail);
     if (ialContent.length > 0) {
       const parsed = parseIAL(ialContent, settings);
@@ -566,7 +568,7 @@ function processStandaloneIALParagraph(root: HTMLElement, settings: IALSettings)
       target = target.previousElementSibling;
     }
 
-    if (!target || !isNodeType(target, HTMLElement, "HTMLElement")) {
+    if (!target || !isNodeType(target, "HTMLElement")) {
       return;
     }
 
@@ -585,7 +587,7 @@ function applyPandocIALToRenderedDOM(root: HTMLElement, settings: IALSettings): 
 
   const selectors = "h1, h2, h3, h4, h5, h6, p, li, blockquote, ul, ol, table, caption";
   root.querySelectorAll(selectors).forEach((node) => {
-    if (isNodeType(node, HTMLElement, "HTMLElement")) {
+    if (isNodeType(node, "HTMLElement")) {
       processTrailingIALOnElement(node, settings);
     }
   });
@@ -867,7 +869,7 @@ export default class MarkdownDialectIALPlugin extends Plugin {
   private attachHashLinkHandlersToElement(root: HTMLElement): void {
     const links = root.querySelectorAll("a[href^='#'], a.internal-link[data-href^='#']");
     links.forEach((link) => {
-      if (!isNodeType(link, HTMLAnchorElement, "HTMLAnchorElement")) {
+      if (!isNodeType(link, "HTMLAnchorElement")) {
         return;
       }
 
@@ -1058,14 +1060,14 @@ export default class MarkdownDialectIALPlugin extends Plugin {
         continue;
       }
 
-      if (isNodeType(node, HTMLAnchorElement, "HTMLAnchorElement")) {
+      if (isNodeType(node, "HTMLAnchorElement")) {
         const href = node.getAttribute("data-href") ?? node.getAttribute("href") ?? "";
         if (href.startsWith("#")) {
           return node;
         }
       }
 
-      if (!isNodeType(node, Element, "Element")) {
+      if (!isNodeType(node, "Element")) {
         continue;
       }
 
@@ -1076,7 +1078,7 @@ export default class MarkdownDialectIALPlugin extends Plugin {
     }
 
     const target = event.target;
-    if (target instanceof Node && isNodeType(target, Element, "Element")) {
+    if (target instanceof Node && isNodeType(target, "Element")) {
       return target.closest<HTMLAnchorElement>("a[href^='#'], a.internal-link[data-href^='#']");
     }
 
@@ -1102,24 +1104,5 @@ class MarkdownDialectIALSettingTab extends PluginSettingTab {
         control: { type: "toggle", key, defaultValue: DEFAULT_SETTINGS[key] }
       }))
     }];
-  }
-
-  display(): void {
-    const { containerEl } = this;
-    containerEl.empty();
-
-    new Setting(containerEl).setName("Pandoc IAL").setHeading();
-
-    for (const { key, name, desc } of SETTING_OPTIONS) {
-      new Setting(containerEl)
-        .setName(name)
-        .setDesc(desc)
-        .addToggle((toggle) => {
-          toggle.setValue(this.plugin.settings[key]).onChange(async (value) => {
-            this.plugin.settings[key] = value;
-            await this.plugin.saveSettings();
-          });
-        });
-    }
   }
 }
