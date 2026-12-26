@@ -9,35 +9,16 @@ const { code } = esbuild.transformSync(
   `${source}\nexport { MarkdownDialectIALSettingTab, isNodeType };`,
   { loader: "ts", format: "cjs" }
 );
-const rows = [];
-class Setting {
-  constructor() { rows.push(this); }
-  setName(name) { this.name = name; return this; }
-  setDesc(desc) { this.desc = desc; return this; }
-  setHeading() { return this; }
-  addToggle(callback) {
-    const row = this;
-    callback({
-      setValue(value) { row.value = value; return this; },
-      onChange(handler) { row.change = handler; return this; }
-    });
-    return this;
-  }
-}
 const pluginModule = { exports: {} };
 const mockRequire = (name) => name === "obsidian"
-  ? { Plugin: class {}, PluginSettingTab: class {
-    constructor() { this.containerEl = { empty() { rows.length = 0; } }; }
-  }, Setting }
+  ? { Plugin: class {}, PluginSettingTab: class {} }
   : require(name);
 new Function("require", "module", "exports", code)(mockRequire, pluginModule, pluginModule.exports);
 const { MarkdownDialectIALSettingTab, isNodeType } = pluginModule.exports;
 
-test("searchable definitions and legacy settings expose the same saved toggles", async () => {
-  let saves = 0;
+test("searchable definitions expose all settings as toggles", () => {
   const plugin = {
-    settings: { enableOnSave: true, allowId: false, allowClass: true, allowKeyValue: false },
-    async saveSettings() { saves += 1; }
+    settings: { enableOnSave: true, allowId: false, allowClass: true, allowKeyValue: false }
   };
   const tab = new MarkdownDialectIALSettingTab({}, plugin);
   const [group] = tab.getSettingDefinitions();
@@ -45,26 +26,20 @@ test("searchable definitions and legacy settings expose the same saved toggles",
   assert.deepEqual(group.items.map((item) => item.control.key),
     ["enableOnSave", "allowId", "allowClass", "allowKeyValue"]);
 
-  tab.display();
-  for (const [index, item] of group.items.entries()) {
-    const row = rows[index + 1];
-    assert.equal(item.name, row.name);
-    assert.equal(item.description, row.desc);
+  for (const item of group.items) {
     assert.equal(item.control.type, "toggle");
-    assert.equal(row.value, plugin.settings[item.control.key]);
-    await row.change(!row.value);
-    assert.equal(plugin.settings[item.control.key], !row.value);
+    assert.equal(item.control.defaultValue, true);
   }
-  assert.equal(saves, 4);
 });
 
-test("DOM type checks accept nodes from another window on older Obsidian", () => {
+test("DOM type checks use the node's constructor window after migration", () => {
   class LocalElement {}
   class OtherElement {}
   class OtherParagraph extends OtherElement {}
   const node = new OtherParagraph();
-  node.ownerDocument = { defaultView: { HTMLElement: OtherElement, HTMLParagraphElement: OtherParagraph } };
-  assert.equal(isNodeType(node, LocalElement, "HTMLElement"), true);
-  assert.equal(isNodeType(node, LocalElement, "HTMLParagraphElement"), true);
-  assert.equal(isNodeType({ ownerDocument: null }, LocalElement, "HTMLElement"), false);
+  node.ownerDocument = { defaultView: { HTMLElement: LocalElement } };
+  node.constructorWin = { HTMLElement: OtherElement, HTMLParagraphElement: OtherParagraph, HTMLAnchorElement: class {} };
+  assert.equal(isNodeType(node, "HTMLElement"), true);
+  assert.equal(isNodeType(node, "HTMLParagraphElement"), true);
+  assert.equal(isNodeType(node, "HTMLAnchorElement"), false);
 });

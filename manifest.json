@@ -1,8 +1,8 @@
 {
   "id": "markdown-dialect-ial",
   "name": "Markdown Dialect IAL",
-  "version": "1.0.5",
-  "minAppVersion": "1.5.0",
+  "version": "1.0.6",
+  "minAppVersion": "1.16.0",
   "description": "Adds Pandoc-style Inline Attribute Lists to notes.",
   "author": "fangface",
   "isDesktopOnly": false
