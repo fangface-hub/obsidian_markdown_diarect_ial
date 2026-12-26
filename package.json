@@ -1,6 +1,6 @@
 {
   "name": "markdown-dialect-ial",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "Obsidian plugin development environment for Markdown Dialect IAL.",
   "main": "main.js",
   "scripts": {
