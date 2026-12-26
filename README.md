@@ -29,6 +29,8 @@ Run lint:
 npm run lint
 ```
 
+The code lint follows the [community scanner configuration](https://github.com/obsidianmd/eslint-plugin/blob/0.6.0/docs/configuration.md#community-plugin-scanner-configuration) using the locked `eslint-plugin-obsidianmd` version. Scanner severity layers, independently checked files, and handling of files outside `tsconfig.json` can differ; warnings also fail local lint.
+
 Build production bundle:
 
 ```bash
