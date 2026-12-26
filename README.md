@@ -12,6 +12,8 @@ Obsidian Markdown Dialect – IAL adds Pandoc-style Inline Attribute Lists to Ob
 - Can auto-apply IAL filters on save.
 - Includes a command: `Apply IAL filters to active file`.
 
+For security, rendered key/value attributes are limited to `id`, `class`, `title`, `lang`, `dir`, `role`, `data-*`, and `aria-*`. Other attributes, including event handlers, URLs, and inline styles, are not rendered. They remain in the note when key/value tokens are enabled.
+
 ## Development
 
 ```bash
