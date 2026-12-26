@@ -27,6 +27,24 @@ interface ParsedIAL {
 const IAL_ID_RE = /^#[A-Za-z][\w:-]*$/;
 const IAL_CLASS_RE = /^\.[A-Za-z][\w:-]*$/;
 const IAL_KEY_RE = /^[A-Za-z_][\w:.-]*$/;
+const SAFE_NON_DATA_ATTRIBUTE_KEYS = new Set([
+  "id",
+  "class",
+  "title",
+  "lang",
+  "dir",
+  "role"
+]);
+
+function isSafeRenderableAttribute(key: string): boolean {
+  const normalizedKey = key.toLowerCase();
+  if (SAFE_NON_DATA_ATTRIBUTE_KEYS.has(normalizedKey)) {
+    return true;
+  }
+
+  return /^data-[a-z0-9_.:-]+$/.test(normalizedKey)
+    || /^aria-[a-z0-9_.:-]+$/.test(normalizedKey);
+}
 
 const DEFAULT_SETTINGS: IALSettings = {
   enableOnSave: true,
@@ -186,6 +204,9 @@ function parseIAL(raw: string, settings: IALSettings): ParsedIAL {
       if (settings.allowKeyValue) {
         const key = token.slice(0, eqIndex).trim();
         if (!IAL_KEY_RE.test(key)) {
+          continue;
+        }
+        if (!isSafeRenderableAttribute(key)) {
           continue;
         }
         const value = unquote(token.slice(eqIndex + 1).trim());
@@ -602,6 +623,9 @@ function getRenderableAttributes(parsed: ParsedIAL): Record<string, string> {
     if (lowerKey === "id" || lowerKey === "class") {
       continue;
     }
+    if (!isSafeRenderableAttribute(key)) {
+      continue;
+    }
 
     attrs[key] = attr.value;
   }
@@ -724,7 +748,10 @@ export default class MarkdownDialectIALPlugin extends Plugin {
       decorations: DecorationSet;
 
       constructor(view: EditorView) {
-        this.decorations = buildLivePreviewIALDecorationsSafe(view, getCurrentSettings());
+        const isLivePreview = Boolean(view.state.field(editorLivePreviewField, false));
+        this.decorations = isLivePreview
+          ? buildLivePreviewIALDecorationsSafe(view, getCurrentSettings())
+          : Decoration.none;
       }
 
       update(update: ViewUpdate): void {
@@ -736,7 +763,14 @@ export default class MarkdownDialectIALPlugin extends Plugin {
           return;
         }
 
-        if (update.docChanged || update.viewportChanged || update.selectionSet || update.focusChanged) {
+        const wasLivePreview = Boolean(update.startState.field(editorLivePreviewField, false));
+        if (
+          wasLivePreview !== isLivePreview
+          || update.docChanged
+          || update.viewportChanged
+          || update.selectionSet
+          || update.focusChanged
+        ) {
           this.decorations = buildLivePreviewIALDecorationsSafe(update.view, getCurrentSettings());
         }
       }

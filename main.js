@@ -29,6 +29,21 @@ var import_obsidian = require("obsidian");
 var IAL_ID_RE = /^#[A-Za-z][\w:-]*$/;
 var IAL_CLASS_RE = /^\.[A-Za-z][\w:-]*$/;
 var IAL_KEY_RE = /^[A-Za-z_][\w:.-]*$/;
+var SAFE_NON_DATA_ATTRIBUTE_KEYS = /* @__PURE__ */ new Set([
+  "id",
+  "class",
+  "title",
+  "lang",
+  "dir",
+  "role"
+]);
+function isSafeRenderableAttribute(key) {
+  const normalizedKey = key.toLowerCase();
+  if (SAFE_NON_DATA_ATTRIBUTE_KEYS.has(normalizedKey)) {
+    return true;
+  }
+  return /^data-[a-z0-9_.:-]+$/.test(normalizedKey) || /^aria-[a-z0-9_.:-]+$/.test(normalizedKey);
+}
 var DEFAULT_SETTINGS = {
   enableOnSave: true,
   allowId: true,
@@ -158,6 +173,9 @@ function parseIAL(raw, settings) {
       if (settings.allowKeyValue) {
         const key = token.slice(0, eqIndex).trim();
         if (!IAL_KEY_RE.test(key)) {
+          continue;
+        }
+        if (!isSafeRenderableAttribute(key)) {
           continue;
         }
         const value = unquote(token.slice(eqIndex + 1).trim());
@@ -492,6 +510,9 @@ function getRenderableAttributes(parsed) {
     if (lowerKey === "id" || lowerKey === "class") {
       continue;
     }
+    if (!isSafeRenderableAttribute(key)) {
+      continue;
+    }
     attrs[key] = attr.value;
   }
   return attrs;
@@ -587,7 +608,8 @@ var MarkdownDialectIALPlugin = class extends import_obsidian.Plugin {
     const getCurrentSettings = () => this.settings;
     this.registerEditorExtension(import_view.ViewPlugin.fromClass(class {
       constructor(view) {
-        this.decorations = buildLivePreviewIALDecorationsSafe(view, getCurrentSettings());
+        const isLivePreview = Boolean(view.state.field(import_obsidian.editorLivePreviewField, false));
+        this.decorations = isLivePreview ? buildLivePreviewIALDecorationsSafe(view, getCurrentSettings()) : import_view.Decoration.none;
       }
       update(update) {
         const isLivePreview = Boolean(update.view.state.field(import_obsidian.editorLivePreviewField, false));
@@ -597,7 +619,8 @@ var MarkdownDialectIALPlugin = class extends import_obsidian.Plugin {
           }
           return;
         }
-        if (update.docChanged || update.viewportChanged || update.selectionSet || update.focusChanged) {
+        const wasLivePreview = Boolean(update.startState.field(import_obsidian.editorLivePreviewField, false));
+        if (wasLivePreview !== isLivePreview || update.docChanged || update.viewportChanged || update.selectionSet || update.focusChanged) {
           this.decorations = buildLivePreviewIALDecorationsSafe(update.view, getCurrentSettings());
         }
       }
